@@ -1,7 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#14121c"/>
-  <rect x="12" y="34" width="7" height="18" rx="3.5" fill="#6aabf1"/>
-  <rect x="23.5" y="24" width="7" height="28" rx="3.5" fill="#338ced"/>
-  <rect x="35" y="16" width="7" height="36" rx="3.5" fill="#2370cd"/>
-  <rect x="46.5" y="28" width="7" height="24" rx="3.5" fill="#84b9f3"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#14121c"/>
+  <defs>
+    <path id="face" d="M -98,-112 C -40,-136 40,-136 98,-112 C 112,-30 96,48 58,96 C 30,128 -30,128 -58,96 C -96,48 -112,-30 -98,-112 Z"/>
+  </defs>
+
+  <g transform="translate(256 262) scale(0.86) translate(-256 -256)">
+  <!-- Tragedy (back, left) -->
+  <g transform="translate(184 208) rotate(-16) scale(0.92)">
+    <use href="#face" fill="#2370cd"/>
+    <!-- sad eyes: inner corners raised -->
+    <path d="M -70,-42 C -58,-60 -32,-66 -14,-62 C -24,-40 -52,-30 -70,-42 Z" fill="#14121c"/>
+    <path d="M 70,-42 C 58,-60 32,-66 14,-62 C 24,-40 52,-30 70,-42 Z" fill="#14121c"/>
+    <!-- frown -->
+    <path d="M -50,72 C -30,30 30,30 50,72 C 30,54 -30,54 -50,72 Z" fill="#14121c"/>
+  </g>
+
+  <!-- Comedy (front, right) with a surface ring to separate -->
+  <g transform="translate(316 300) rotate(12)">
+    <use href="#face" fill="#9dc8f7" stroke="#14121c" stroke-width="14" paint-order="stroke"/>
+    <!-- happy eyes: upward arcs -->
+    <path d="M -72,-36 C -60,-70 -22,-70 -10,-36 C -26,-52 -56,-52 -72,-36 Z" fill="#14121c"/>
+    <path d="M 72,-36 C 60,-70 22,-70 10,-36 C 26,-52 56,-52 72,-36 Z" fill="#14121c"/>
+    <!-- smile -->
+    <path d="M -60,22 C -36,92 36,92 60,22 C 30,44 -30,44 -60,22 Z" fill="#14121c"/>
+  </g>
+  </g>
 </svg>
