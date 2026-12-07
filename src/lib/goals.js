@@ -1,0 +1,79 @@
+// Goal scheduling. A goal repeats every `intervalDays`, counted from the most
+// recent check-off: done Monday with a 3-day interval → due again Thursday.
+// Checking off late or early simply restarts the countdown from that day.
+
+import { addDays, daysBetween, dayKey } from './dates.js'
+
+export function intervalLabel(n) {
+  if (n === 1) return 'Every day'
+  if (n === 7) return 'Every week'
+  return `Every ${n} days`
+}
+
+/**
+ * @param goal        { intervalDays, createdAt }
+ * @param completions sorted ascending, unique day keys
+ * @returns { state: 'done'|'due'|'overdue'|'upcoming', dueDate, days }
+ *   days = days overdue (overdue) or days until due (upcoming), else 0
+ */
+export function goalStatus(goal, completions, today = dayKey()) {
+  const past = completions.filter((d) => d <= today)
+  const last = past[past.length - 1]
+
+  if (last === today) {
+    return { state: 'done', dueDate: addDays(today, goal.intervalDays), days: 0 }
+  }
+
+  // Never done → due from the day it was created.
+  const dueDate = last ? addDays(last, goal.intervalDays) : dayKey(goal.createdAt)
+  const diff = daysBetween(today, dueDate)
+  if (diff > 0) return { state: 'upcoming', dueDate, days: diff }
+  if (diff === 0) return { state: 'due', dueDate, days: 0 }
+  return { state: 'overdue', dueDate, days: -diff }
+}
+
+/**
+ * Streaks count check-offs in a row where each one landed on time
+ * (no more than `intervalDays` after the previous one).
+ * The current streak is still alive until the goal becomes overdue.
+ */
+export function goalStreaks(intervalDays, completions, today = dayKey()) {
+  const past = completions.filter((d) => d <= today)
+  if (past.length === 0) return { current: 0, best: 0 }
+
+  let best = 1
+  let run = 1
+  for (let i = 1; i < past.length; i++) {
+    run = daysBetween(past[i - 1], past[i]) <= intervalDays ? run + 1 : 1
+    if (run > best) best = run
+  }
+
+  const last = past[past.length - 1]
+  const alive = daysBetween(last, today) <= intervalDays
+  return { current: alive ? run : 0, best }
+}
+
+export function statusText(status) {
+  switch (status.state) {
+    case 'done':
+      return 'Done today'
+    case 'due':
+      return 'Due today'
+    case 'overdue':
+      return status.days === 1 ? 'Overdue by 1 day' : `Overdue by ${status.days} days`
+    case 'upcoming':
+      return status.days === 1 ? 'Due tomorrow' : `Due in ${status.days} days`
+  }
+}
+
+const ORDER = { overdue: 0, due: 1, done: 2, upcoming: 3 }
+
+/** Overdue first, then due, done, upcoming (soonest first). */
+export function compareGoals(a, b) {
+  if (ORDER[a.status.state] !== ORDER[b.status.state]) {
+    return ORDER[a.status.state] - ORDER[b.status.state]
+  }
+  if (a.status.state === 'overdue') return b.status.days - a.status.days
+  if (a.status.state === 'upcoming') return a.status.days - b.status.days
+  return (a.goal.order ?? 0) - (b.goal.order ?? 0)
+}

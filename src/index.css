@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --color-bg: #14121c;
+  --color-surface: #1e1b2a;
+  --color-surface-2: #2a2639;
+  --color-line: #353047;
+  --color-ink: #efeef4;
+  --color-ink-2: #a19eb0;
+  --color-accent: #338ced;
+  --color-accent-strong: #2370cd;
+  --color-danger: #eb6263;
+  --color-good: #0aac23;
+  --color-warn: #fbb315;
+
+  /* Ordinal score ramp 1→5 (one hue, brighter = better). Validated on surface. */
+  --color-s1: #1757ac;
+  --color-s2: #2370cd;
+  --color-s3: #338ced;
+  --color-s4: #6aabf1;
+  --color-s5: #9dc8f7;
+}
+
+:root {
+  color-scheme: dark;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  overscroll-behavior-y: none;
+}
+
+button {
+  cursor: pointer;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
