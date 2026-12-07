@@ -8,6 +8,8 @@ alongside it.
 device. There are no accounts, no backend, and no network requests for data.
 Hosting the app only serves its code; each person's data stays with them.
 
+**Live:** https://moody.bbqsauce.fit
+
 ## Develop
 
 ```sh
@@ -20,11 +22,15 @@ npm run preview   # serve the production build
 
 ## Share it with people
 
-`dist/` is a static site. Put it on any static host (GitHub Pages, Netlify,
-Vercel, Cloudflare Pages). The build uses relative paths, so it works from a
-subfolder too. People open the link and choose **Add to Home Screen** (iPhone:
-Share menu; Android: browser menu → Install app). After the first visit it
-works offline.
+Pushing to `main` runs the tests, builds, and deploys to GitHub Pages
+(`.github/workflows/deploy.yml`), served at **moody.bbqsauce.fit** via a
+`CNAME` record (`moody` → `muffinbaskt.github.io`) at Porkbun. People open the
+link and choose **Add to Home Screen** (iPhone: Share menu; Android: browser
+menu → Install app). After the first visit it works offline.
+
+> **Don't change the address once people use it.** Browser storage is tied to
+> the exact domain, so a new URL opens empty. Anyone moving would need to save
+> a backup at the old address and restore it at the new one.
 
 ## How it works
 
