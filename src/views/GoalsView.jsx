@@ -28,7 +28,7 @@ function useGoals(today) {
   }, [today])
 }
 
-const TO_DO = new Set(['due', 'overdue', 'missed'])
+const TO_DO = new Set(['due', 'overdue', 'unaccounted'])
 
 export default function GoalsView() {
   const today = dayKey()
@@ -85,7 +85,7 @@ const STATUS_STYLE = {
   skipped: 'text-danger',
   due: 'text-accent',
   overdue: 'text-danger',
-  missed: 'text-danger',
+  unaccounted: 'text-warn',
   upcoming: 'text-ink-2',
 }
 

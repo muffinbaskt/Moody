@@ -15,10 +15,11 @@ export function intervalLabel(n) {
  * @param completions sorted ascending, unique day keys the goal was done
  * @param skipped     day keys marked "not today" (they never count as done)
  * @returns { state, dueDate, days }
- *   state: 'done' | 'skipped' | 'due' | 'overdue' | 'missed' | 'upcoming'
- *   'missed' is how a daily goal reports being late: each day renews, so
- *   the days since the last check-off were missed, not "overdue".
- *   days = days late (overdue/missed) or days until due (upcoming), else 0
+ *   state: 'done' | 'skipped' | 'due' | 'overdue' | 'unaccounted' | 'upcoming'
+ *   Daily goals renew every day, so they're never "overdue". Instead they
+ *   report 'unaccounted': past days with no mark either way (✓ or ✗).
+ *   Marking those days, even as "not today", clears it.
+ *   days = days overdue / unaccounted, or days until due (upcoming), else 0
  */
 export function goalStatus(goal, completions, today = dayKey(), skipped = []) {
   const past = completions.filter((d) => d <= today)
@@ -31,12 +32,27 @@ export function goalStatus(goal, completions, today = dayKey(), skipped = []) {
     return { state: 'skipped', dueDate: today, days: 0 }
   }
 
+  if (goal.intervalDays === 1) {
+    const n = unaccountedDays(goal, completions, skipped, today).length
+    return n ? { state: 'unaccounted', dueDate: today, days: n } : { state: 'due', dueDate: today, days: 0 }
+  }
+
   // Never done → due from the day it was created.
   const dueDate = last ? addDays(last, goal.intervalDays) : dayKey(goal.createdAt)
   const diff = daysBetween(today, dueDate)
   if (diff > 0) return { state: 'upcoming', dueDate, days: diff }
   if (diff === 0) return { state: 'due', dueDate, days: 0 }
-  return { state: goal.intervalDays === 1 ? 'missed' : 'overdue', dueDate, days: -diff }
+  return { state: 'overdue', dueDate, days: -diff }
+}
+
+/** Days from the goal's creation through yesterday with neither ✓ nor ✗. */
+export function unaccountedDays(goal, completions, skipped, today = dayKey()) {
+  const marked = new Set([...completions, ...skipped])
+  const out = []
+  for (let d = dayKey(goal.createdAt); d < today; d = addDays(d, 1)) {
+    if (!marked.has(d)) out.push(d)
+  }
+  return out
 }
 
 /**
@@ -66,8 +82,8 @@ export function statusText(status) {
       return 'Done today'
     case 'skipped':
       return 'Not today'
-    case 'missed':
-      return status.days === 1 ? 'Missed 1 day' : `Missed ${status.days} days`
+    case 'unaccounted':
+      return status.days === 1 ? '1 day unaccounted for' : `${status.days} days unaccounted for`
     case 'due':
       return 'Due today'
     case 'overdue':
@@ -77,9 +93,9 @@ export function statusText(status) {
   }
 }
 
-const ORDER = { overdue: 0, missed: 0, due: 1, done: 2, skipped: 2, upcoming: 3 }
+const ORDER = { overdue: 0, unaccounted: 0, due: 1, done: 2, skipped: 2, upcoming: 3 }
 
-/** Late first (most late on top), then due, done/skipped, upcoming (soonest first). */
+/** Needs attention first (most days on top), then due, done/skipped, upcoming (soonest first). */
 export function compareGoals(a, b) {
   if (ORDER[a.status.state] !== ORDER[b.status.state]) {
     return ORDER[a.status.state] - ORDER[b.status.state]
