@@ -12,16 +12,23 @@ export function intervalLabel(n) {
 
 /**
  * @param goal        { intervalDays, createdAt }
- * @param completions sorted ascending, unique day keys
- * @returns { state: 'done'|'due'|'overdue'|'upcoming', dueDate, days }
- *   days = days overdue (overdue) or days until due (upcoming), else 0
+ * @param completions sorted ascending, unique day keys the goal was done
+ * @param skipped     day keys marked "not today" (they never count as done)
+ * @returns { state, dueDate, days }
+ *   state: 'done' | 'skipped' | 'due' | 'overdue' | 'missed' | 'upcoming'
+ *   'missed' is how a daily goal reports being late: each day renews, so
+ *   the days since the last check-off were missed, not "overdue".
+ *   days = days late (overdue/missed) or days until due (upcoming), else 0
  */
-export function goalStatus(goal, completions, today = dayKey()) {
+export function goalStatus(goal, completions, today = dayKey(), skipped = []) {
   const past = completions.filter((d) => d <= today)
   const last = past[past.length - 1]
 
   if (last === today) {
     return { state: 'done', dueDate: addDays(today, goal.intervalDays), days: 0 }
+  }
+  if (skipped.includes(today)) {
+    return { state: 'skipped', dueDate: today, days: 0 }
   }
 
   // Never done → due from the day it was created.
@@ -29,7 +36,7 @@ export function goalStatus(goal, completions, today = dayKey()) {
   const diff = daysBetween(today, dueDate)
   if (diff > 0) return { state: 'upcoming', dueDate, days: diff }
   if (diff === 0) return { state: 'due', dueDate, days: 0 }
-  return { state: 'overdue', dueDate, days: -diff }
+  return { state: goal.intervalDays === 1 ? 'missed' : 'overdue', dueDate, days: -diff }
 }
 
 /**
@@ -57,6 +64,10 @@ export function statusText(status) {
   switch (status.state) {
     case 'done':
       return 'Done today'
+    case 'skipped':
+      return 'Not today'
+    case 'missed':
+      return status.days === 1 ? 'Missed 1 day' : `Missed ${status.days} days`
     case 'due':
       return 'Due today'
     case 'overdue':
@@ -66,14 +77,14 @@ export function statusText(status) {
   }
 }
 
-const ORDER = { overdue: 0, due: 1, done: 2, upcoming: 3 }
+const ORDER = { overdue: 0, missed: 0, due: 1, done: 2, skipped: 2, upcoming: 3 }
 
-/** Overdue first, then due, done, upcoming (soonest first). */
+/** Late first (most late on top), then due, done/skipped, upcoming (soonest first). */
 export function compareGoals(a, b) {
   if (ORDER[a.status.state] !== ORDER[b.status.state]) {
     return ORDER[a.status.state] - ORDER[b.status.state]
   }
-  if (a.status.state === 'overdue') return b.status.days - a.status.days
+  if (ORDER[a.status.state] === 0) return b.status.days - a.status.days
   if (a.status.state === 'upcoming') return a.status.days - b.status.days
   return (a.goal.order ?? 0) - (b.goal.order ?? 0)
 }

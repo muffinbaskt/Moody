@@ -1,29 +1,34 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import Sheet from '../components/Sheet'
 import { Icon } from '../components/Icon'
-import { addGoal, db, deleteGoal, toggleCompletion, updateGoal } from '../lib/db'
+import { addGoal, db, deleteGoal, setCompletion, toggleCompletion, updateGoal } from '../lib/db'
 import { compareGoals, goalStatus, goalStreaks, intervalLabel, statusText } from '../lib/goals'
-import { addDays, dayKey, formatDay, startOfWeek } from '../lib/dates'
+import { addDays, dayKey, formatDay, parseDayKey } from '../lib/dates'
 
 function useGoals(today) {
   return useLiveQuery(async () => {
     const [goals, completions] = await Promise.all([db.goals.toArray(), db.completions.toArray()])
-    const byGoal = new Map(goals.map((g) => [g.id, []]))
-    for (const c of completions) byGoal.get(c.goalId)?.push(c.day)
+    const marks = new Map(goals.map((g) => [g.id, new Map()]))
+    for (const c of completions) marks.get(c.goalId)?.set(c.day, c.status ?? 'done')
     return goals
       .map((goal) => {
-        const days = [...new Set(byGoal.get(goal.id))].sort()
+        const m = marks.get(goal.id)
+        const done = [...m].filter(([, s]) => s === 'done').map(([d]) => d).sort()
+        const skipped = [...m].filter(([, s]) => s === 'skipped').map(([d]) => d)
         return {
           goal,
-          days,
-          status: goalStatus(goal, days, today),
-          streaks: goalStreaks(goal.intervalDays, days, today),
+          marks: m,
+          doneCount: done.length,
+          status: goalStatus(goal, done, today, skipped),
+          streaks: goalStreaks(goal.intervalDays, done, today),
         }
       })
       .sort(compareGoals)
   }, [today])
 }
+
+const TO_DO = new Set(['due', 'overdue', 'missed'])
 
 export default function GoalsView() {
   const today = dayKey()
@@ -32,7 +37,7 @@ export default function GoalsView() {
   const [open, setOpen] = useState(null)
 
   if (!items) return null
-  const dueCount = items.filter((i) => i.status.state === 'due' || i.status.state === 'overdue').length
+  const dueCount = items.filter((i) => TO_DO.has(i.status.state)).length
 
   return (
     <div>
@@ -53,18 +58,21 @@ export default function GoalsView() {
           Add a goal like “Go for a walk” every day, or “Call a friend” every 3 days.
         </div>
       ) : (
-        <ul className="flex flex-col gap-3">
-          {items.map((item) => (
-            <GoalCard
-              key={item.goal.id}
-              item={item}
-              today={today}
-              expanded={open === item.goal.id}
-              onToggleExpand={() => setOpen(open === item.goal.id ? null : item.goal.id)}
-              onEdit={() => setEditing(item.goal)}
-            />
-          ))}
-        </ul>
+        <>
+          <ul className="flex flex-col gap-3">
+            {items.map((item) => (
+              <GoalCard
+                key={item.goal.id}
+                item={item}
+                today={today}
+                expanded={open === item.goal.id}
+                onToggleExpand={() => setOpen(open === item.goal.id ? null : item.goal.id)}
+                onEdit={() => setEditing(item.goal)}
+              />
+            ))}
+          </ul>
+          <p className="mt-4 px-1 text-center text-xs text-ink-2">Tap a circle to check it off · press and hold for “not today”</p>
+        </>
       )}
 
       {editing && <GoalEditor goal={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
@@ -74,32 +82,112 @@ export default function GoalsView() {
 
 const STATUS_STYLE = {
   done: 'text-good',
+  skipped: 'text-danger',
   due: 'text-accent',
   overdue: 'text-danger',
+  missed: 'text-danger',
   upcoming: 'text-ink-2',
 }
 
+const HOLD_MS = 450
+
+/**
+ * Tap → onTap. Press and hold (or right-click) → onHold.
+ * Moving the finger (scrolling) cancels the hold.
+ */
+function useHold(onTap, onHold) {
+  const timer = useRef(null)
+  const start = useRef(null)
+  const held = useRef(false)
+
+  const cancel = () => {
+    clearTimeout(timer.current)
+    timer.current = null
+  }
+
+  return {
+    onPointerDown(e) {
+      if (e.button !== 0) return
+      held.current = false
+      start.current = { x: e.clientX, y: e.clientY }
+      timer.current = setTimeout(() => {
+        held.current = true
+        timer.current = null
+        navigator.vibrate?.(15)
+        onHold()
+      }, HOLD_MS)
+    },
+    onPointerMove(e) {
+      if (timer.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) cancel()
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onPointerLeave: cancel,
+    onClick(e) {
+      // A hold already did its thing; swallow the click that follows it.
+      if (held.current) {
+        held.current = false
+        e.preventDefault()
+        return
+      }
+      onTap()
+    },
+    onContextMenu(e) {
+      e.preventDefault()
+      if (!held.current) {
+        cancel()
+        held.current = true
+        onHold()
+      }
+    },
+  }
+}
+
+function CircleMark({ state }) {
+  if (state === 'done') {
+    return (
+      <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-good bg-good text-white">
+        <Icon name="check" className="h-6 w-6" strokeWidth={3} />
+      </span>
+    )
+  }
+  if (state === 'skipped') {
+    return (
+      <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-danger bg-danger text-white">
+        <Icon name="close" className="h-5 w-5" strokeWidth={3} />
+      </span>
+    )
+  }
+  return <span className="block h-11 w-11 rounded-full border-2 border-line" />
+}
+
 function GoalCard({ item, today, expanded, onToggleExpand, onEdit }) {
-  const { goal, status, streaks, days } = item
+  const { goal, status, streaks, marks, doneCount } = item
+  const [menu, setMenu] = useState(false)
   const done = status.state === 'done'
+  const skipped = status.state === 'skipped'
+  const hold = useHold(() => toggleCompletion(goal.id, today), () => setMenu(true))
+
+  const choose = async (s) => {
+    setMenu(false)
+    await setCompletion(goal.id, today, s)
+  }
 
   return (
-    <li className="rounded-2xl bg-surface">
+    <li className="relative rounded-2xl bg-surface">
       <div className="flex items-center gap-3 p-4">
         <button
           type="button"
-          onClick={() => toggleCompletion(goal.id, today)}
-          aria-pressed={done}
-          aria-label={done ? `Undo ${goal.name} for today` : `Mark ${goal.name} done today`}
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
-            done ? 'border-good bg-good text-white' : 'border-line text-transparent active:border-accent'
-          }`}
+          {...hold}
+          aria-label={done ? `${goal.name}: done today. Tap to undo, hold for options` : `Mark ${goal.name} done today. Hold for options`}
+          aria-haspopup="menu"
+          className="shrink-0 touch-manipulation select-none rounded-full [-webkit-touch-callout:none]"
         >
-          <Icon name="check" className="h-6 w-6" strokeWidth={3} />
+          <CircleMark state={status.state} />
         </button>
 
         <button type="button" onClick={onToggleExpand} aria-expanded={expanded} className="min-w-0 flex-1 text-left">
-          <div className={`truncate font-semibold ${done ? 'text-ink-2 line-through decoration-ink-2/50' : ''}`}>{goal.name}</div>
+          <div className={`truncate font-semibold ${done || skipped ? 'text-ink-2 line-through decoration-ink-2/50' : ''}`}>{goal.name}</div>
           <div className="text-sm">
             <span className={STATUS_STYLE[status.state]}>{statusText(status)}</span>
             <span className="text-ink-2"> · {intervalLabel(goal.intervalDays)}</span>
@@ -114,60 +202,146 @@ function GoalCard({ item, today, expanded, onToggleExpand, onEdit }) {
         )}
       </div>
 
-      {expanded && <GoalHistory goal={goal} days={days} streaks={streaks} today={today} onEdit={onEdit} />}
+      {menu && <MarkMenu current={done ? 'done' : skipped ? 'skipped' : null} onChoose={choose} onClose={() => setMenu(false)} />}
+
+      {expanded && <GoalDetails goal={goal} marks={marks} doneCount={doneCount} streaks={streaks} today={today} onEdit={onEdit} />}
     </li>
   )
 }
 
-const HISTORY_WEEKS = 10
+/** The press-and-hold choice: ✓ done, ✗ not today, or clear. */
+function MarkMenu({ current, onChoose, onClose }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const close = (e) => !ref.current?.contains(e.target) && onClose()
+    const esc = (e) => e.key === 'Escape' && onClose()
+    // Defer so the pointerup that ended the hold doesn't close it.
+    const t = setTimeout(() => document.addEventListener('pointerdown', close), 0)
+    document.addEventListener('keydown', esc)
+    ref.current?.querySelector('button')?.focus()
+    return () => {
+      clearTimeout(t)
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [onClose])
 
-function GoalHistory({ goal, days, streaks, today, onEdit }) {
-  const doneSet = new Set(days)
-  const first = addDays(startOfWeek(today), -(HISTORY_WEEKS - 1) * 7)
-  const weeks = Array.from({ length: HISTORY_WEEKS }, (_, w) => Array.from({ length: 7 }, (_, d) => addDays(first, w * 7 + d)))
+  const opt = (status, label, icon, color) => (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => onChoose(status)}
+      className="flex flex-col items-center gap-1.5 rounded-xl px-3 py-2 active:bg-surface-2"
+    >
+      <span className={`flex h-12 w-12 items-center justify-center rounded-full text-white ${color} ${current === status ? 'ring-2 ring-ink ring-offset-2 ring-offset-bg' : ''}`}>
+        <Icon name={icon} className="h-6 w-6" strokeWidth={3} />
+      </span>
+      <span className="text-xs">{label}</span>
+    </button>
+  )
 
   return (
+    <div
+      ref={ref}
+      role="menu"
+      aria-label="Mark today"
+      className="absolute left-3 top-[4.25rem] z-20 flex items-end gap-1 rounded-2xl border border-line bg-bg p-2 shadow-2xl"
+    >
+      {opt('done', 'Done', 'check', 'bg-good')}
+      {opt('skipped', 'Not today', 'close', 'bg-danger')}
+      {current && (
+        <button type="button" role="menuitem" onClick={() => onChoose(null)} className="self-center px-3 py-2 text-xs text-ink-2 underline">
+          Clear
+        </button>
+      )}
+    </div>
+  )
+}
+
+const CYCLE = { undefined: 'done', done: 'skipped', skipped: null }
+
+function GoalDetails({ goal, marks, doneCount, streaks, today, onEdit }) {
+  return (
     <div className="border-t border-line p-4">
-      <div className="mb-3 grid grid-cols-3 gap-2 text-center">
+      <div className="mb-4 grid grid-cols-3 gap-2 text-center">
         <Stat label="Current streak" value={streaks.current} />
         <Stat label="Best streak" value={streaks.best} />
-        <Stat label="Times done" value={days.length} />
+        <Stat label="Times done" value={doneCount} />
       </div>
 
-      <p className="mb-2 text-xs text-ink-2">Last {HISTORY_WEEKS} weeks · tap a day to fix a missed check-off</p>
-      <div className="flex gap-1">
-        <div className="flex flex-col gap-1 pr-1 text-[10px] leading-none text-ink-2">
-          {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((l, i) => (
-            <span key={i} className="flex h-5 items-center">{i % 2 === 0 ? l : ''}</span>
-          ))}
-        </div>
-        {weeks.map((week) => (
-          <div key={week[0]} className="flex flex-1 flex-col gap-1">
-            {week.map((d) => {
-              const future = d > today
-              const isDone = doneSet.has(d)
-              return (
-                <button
-                  key={d}
-                  type="button"
-                  disabled={future}
-                  onClick={() => toggleCompletion(goal.id, d)}
-                  aria-label={`${formatDay(d)}: ${isDone ? 'done' : 'not done'}`}
-                  aria-pressed={isDone}
-                  className={`h-5 rounded-[4px] ${future ? 'invisible' : isDone ? 'bg-good' : 'bg-surface-2'} ${
-                    d === today ? 'outline-1 outline-offset-1 outline-ink-2' : ''
-                  }`}
-                />
-              )
-            })}
-          </div>
-        ))}
-      </div>
+      <GoalCalendar goal={goal} marks={marks} today={today} />
 
       <div className="mt-4 flex justify-end">
         <button type="button" onClick={onEdit} className="flex items-center gap-1.5 rounded-full bg-surface-2 px-4 py-2 text-sm">
           <Icon name="edit" className="h-4 w-4" /> Edit goal
         </button>
+      </div>
+    </div>
+  )
+}
+
+/** Month calendar. Tap a past day to cycle: done → not today → blank. */
+function GoalCalendar({ goal, marks, today }) {
+  const [month, setMonth] = useState(today.slice(0, 7)) // 'YYYY-MM'
+  const first = `${month}-01`
+  const [y, m] = month.split('-').map(Number)
+  const daysInMonth = new Date(y, m, 0).getDate()
+  const lead = (parseDayKey(first).getDay() + 6) % 7 // Monday-first blanks
+  const shift = (n) => {
+    const d = new Date(y, m - 1 + n, 1)
+    setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+  }
+  const isCurrent = month === today.slice(0, 7)
+
+  return (
+    <div>
+      <div className="mb-2 flex items-center justify-between">
+        <button type="button" aria-label="Previous month" onClick={() => shift(-1)} className="rounded-full p-2 text-ink-2 active:bg-surface-2">
+          <Icon name="left" className="h-4 w-4" />
+        </button>
+        <span className="text-sm font-semibold">{parseDayKey(first).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
+        <button type="button" aria-label="Next month" disabled={isCurrent} onClick={() => shift(1)} className="rounded-full p-2 text-ink-2 active:bg-surface-2 disabled:opacity-25">
+          <Icon name="right" className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-7 gap-1 text-center">
+        {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((l, i) => (
+          <span key={i} className="pb-1 text-[11px] text-ink-2">{l}</span>
+        ))}
+        {Array.from({ length: lead }, (_, i) => <span key={`b${i}`} />)}
+        {Array.from({ length: daysInMonth }, (_, i) => {
+          const d = addDays(first, i)
+          const mark = marks.get(d)
+          const future = d > today
+          const label = `${formatDay(d)}: ${mark === 'done' ? 'done' : mark === 'skipped' ? 'not today' : 'no mark'}`
+          return (
+            <button
+              key={d}
+              type="button"
+              disabled={future}
+              onClick={() => setCompletion(goal.id, d, CYCLE[mark])}
+              aria-label={label}
+              className={`tabular flex aspect-square items-center justify-center rounded-lg text-sm ${
+                mark === 'done'
+                  ? 'bg-good font-semibold text-white'
+                  : mark === 'skipped'
+                    ? 'border-2 border-danger text-ink-2 line-through decoration-danger decoration-2'
+                    : future
+                      ? 'text-ink-2/30'
+                      : 'bg-surface-2 text-ink'
+              } ${d === today ? 'outline-2 outline-offset-2 outline-ink-2' : ''}`}
+            >
+              {i + 1}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
+        <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-good" /> Done</span>
+        <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded border-2 border-danger" /> Not today</span>
+        <span>Tap a past day to change it</span>
       </div>
     </div>
   )

@@ -16,6 +16,16 @@ db.version(1).stores({
   completions: '++id, goalId, day, &[goalId+day]',
 })
 
+// v2: a completion is either done or a deliberate "not today" skip.
+// { id, goalId, day, status: 'done' | 'skipped' }. Old rows become 'done'.
+db.version(2)
+  .stores({})
+  .upgrade((tx) =>
+    tx.table('completions').toCollection().modify((c) => {
+      if (!c.status) c.status = 'done'
+    }),
+  )
+
 export const DEFAULT_CATEGORIES = [
   { name: 'Mood', low: 'Awful', high: 'Great' },
   { name: 'Energy', low: 'Drained', high: 'Energized' },
@@ -85,11 +95,18 @@ export function deleteGoal(id) {
   })
 }
 
-/** Check off a goal for a day, or un-check it if already done that day. */
+/** Set a goal's mark for a day: 'done', 'skipped', or null to clear it. */
+export async function setCompletion(goalId, day, status) {
+  const existing = await db.completions.where({ goalId, day }).first()
+  if (!status) return existing && db.completions.delete(existing.id)
+  if (existing) return db.completions.update(existing.id, { status })
+  return db.completions.add({ goalId, day, status })
+}
+
+/** Quick tap: done ↔ cleared (a skip becomes done). */
 export async function toggleCompletion(goalId, day = dayKey()) {
   const existing = await db.completions.where({ goalId, day }).first()
-  if (existing) return db.completions.delete(existing.id)
-  return db.completions.add({ goalId, day })
+  return setCompletion(goalId, day, existing?.status === 'done' ? null : 'done')
 }
 
 // ---- Backup ----------------------------------------------------------------
@@ -116,10 +133,12 @@ export function validateBackup(backup) {
 /** Replaces everything on this device with the backup's contents. */
 export async function importData(backup) {
   validateBackup(backup)
+  // Backups made before skips existed have no status: those were all check-offs.
+  const completions = backup.data.completions.map((c) => ({ status: 'done', ...c }))
   await db.transaction('rw', TABLES.map((t) => db.table(t)), async () => {
     for (const t of TABLES) {
       await db.table(t).clear()
-      await db.table(t).bulkAdd(backup.data[t])
+      await db.table(t).bulkAdd(t === 'completions' ? completions : backup.data[t])
     }
   })
 }

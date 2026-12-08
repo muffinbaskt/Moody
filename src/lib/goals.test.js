@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { goalStatus, goalStreaks } from './goals.js'
+import { goalStatus, goalStreaks, statusText } from './goals.js'
 import { addDays, daysBetween, startOfWeek } from './dates.js'
 
 const goal = (intervalDays, created = '2026-12-01') => ({ intervalDays, createdAt: new Date(2026, 11, 1).getTime(), created })
@@ -22,6 +22,24 @@ test('never-completed goal is due from creation day', () => {
 
 test('daily goal done yesterday is due today', () => {
   assert.equal(goalStatus(goal(1), ['2026-12-06'], '2026-12-07').state, 'due')
+})
+
+test('daily goals report missed days, not overdue', () => {
+  const s1 = goalStatus(goal(1), ['2026-12-05'], '2026-12-07')
+  assert.deepEqual(s1, { state: 'missed', dueDate: '2026-12-06', days: 1 })
+  assert.equal(statusText(s1), 'Missed 1 day')
+  assert.equal(statusText(goalStatus(goal(1), ['2026-12-03'], '2026-12-07')), 'Missed 3 days')
+  // non-daily goals still say overdue
+  assert.equal(statusText(goalStatus(goal(2), ['2026-12-04'], '2026-12-07')), 'Overdue by 1 day')
+})
+
+test('"not today" skips: shown today, never count as done', () => {
+  const g = goal(1)
+  assert.equal(goalStatus(g, ['2026-12-06'], '2026-12-07', ['2026-12-07']).state, 'skipped')
+  // next day, the skipped day shows as missed
+  assert.equal(statusText(goalStatus(g, ['2026-12-06'], '2026-12-08', ['2026-12-07'])), 'Missed 1 day')
+  // done beats skipped if both somehow exist
+  assert.equal(goalStatus(g, ['2026-12-07'], '2026-12-07', ['2026-12-07']).state, 'done')
 })
 
 test('streaks: on-time chain, break, and current vs best', () => {
