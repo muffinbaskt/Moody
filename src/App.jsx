@@ -4,6 +4,7 @@ import TrendsView from './views/TrendsView'
 import GoalsView from './views/GoalsView'
 import SettingsView from './views/SettingsView'
 import { Icon } from './components/Icon'
+import UpdateBanner from './components/UpdateBanner'
 
 const TABS = [
   { id: 'checkin', label: 'Check in', icon: 'plus', View: CheckInView },
@@ -19,6 +20,7 @@ export default function App() {
   return (
     <div className="mx-auto flex min-h-dvh max-w-lg flex-col">
       <main className="safe-top flex-1 px-4 pb-28 pt-4">
+        <UpdateBanner />
         <View onNavigate={setTab} />
       </main>
 
