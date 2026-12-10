@@ -2,7 +2,7 @@
 // recent check-off: done Monday with a 3-day interval → due again Thursday.
 // Checking off late or early simply restarts the countdown from that day.
 
-import { addDays, daysBetween, dayKey } from './dates.js'
+import { addDays, daysBetween, dayKey, formatDay } from './dates.js'
 
 export function intervalLabel(n) {
   if (n === 1) return 'Every day'
@@ -87,7 +87,10 @@ export function statusText(status) {
     case 'due':
       return 'Due today'
     case 'overdue':
-      return status.days === 1 ? 'Overdue by 1 day' : `Overdue by ${status.days} days`
+      // Gentle wording: when it became available, not how late it is.
+      if (status.days === 1) return 'Ready since yesterday'
+      if (status.days < 7) return `Ready since ${formatDay(status.dueDate, { weekday: 'long' })}`
+      return `Ready since ${formatDay(status.dueDate, { month: 'short', day: 'numeric' })}`
     case 'upcoming':
       return status.days === 1 ? 'Due tomorrow' : `Due in ${status.days} days`
   }

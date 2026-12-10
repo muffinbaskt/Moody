@@ -84,7 +84,7 @@ const STATUS_STYLE = {
   done: 'text-good',
   skipped: 'text-danger',
   due: 'text-accent',
-  overdue: 'text-danger',
+  overdue: 'text-accent',
   unaccounted: 'text-warn',
   upcoming: 'text-ink-2',
 }

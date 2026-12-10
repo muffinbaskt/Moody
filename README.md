@@ -42,7 +42,7 @@ menu → Install app). After the first visit it works offline.
   color scale works for everything.
 - **Goals:** repeat every N days, counted **from the last check-off** (done
   Monday, every 3 days → due Thursday). A streak is check-offs in a row that each
-  landed on time, and it stays alive until the goal becomes overdue. Past days
+  landed on time, and it stays alive until a check-off is late. Past days
   can be toggled from the history grid to fix a missed check-off.
 - **Backup:** Settings → Save a backup file (JSON). Restore replaces everything
   on the device. This is the only way to move data between devices or recover
