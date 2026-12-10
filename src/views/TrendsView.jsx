@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import LineChart from '../components/LineChart'
 import Heatmap from '../components/Heatmap'
 import CheckinCard from '../components/CheckinCard'
+import Patterns from '../components/Patterns'
 import { Icon } from '../components/Icon'
 import { useCategories, useCheckins } from '../lib/hooks'
 import { addDays, dayBounds, dayKey, formatDay, formatTime, parseDayKey, relativeDay, startOfWeek, weekDays } from '../lib/dates'
@@ -20,14 +21,14 @@ export default function TrendsView() {
       <header className="mb-4 flex items-center justify-between">
         <h1 className="text-2xl font-bold">Trends</h1>
         <div className="flex rounded-full bg-surface p-1 text-sm" role="tablist">
-          {['day', 'week'].map((m) => (
+          {['day', 'week', 'patterns'].map((m) => (
             <button
               key={m}
               type="button"
               role="tab"
               aria-selected={mode === m}
               onClick={() => setMode(m)}
-              className={`rounded-full px-4 py-1.5 capitalize ${mode === m ? 'bg-surface-2 font-semibold text-ink' : 'text-ink-2'}`}
+              className={`rounded-full px-3.5 py-1.5 capitalize ${mode === m ? 'bg-surface-2 font-semibold text-ink' : 'text-ink-2'}`}
             >
               {m}
             </button>
@@ -35,25 +36,36 @@ export default function TrendsView() {
         </div>
       </header>
 
-      <div className="mb-4 flex items-center justify-between rounded-2xl bg-surface px-2 py-1">
-        <button type="button" aria-label={`Previous ${mode}`} onClick={() => setDay(addDays(day, -step))} className="rounded-full p-2.5 active:bg-surface-2">
-          <Icon name="left" />
-        </button>
-        <span className="font-semibold">{mode === 'day' ? dayTitle(day, today) : weekTitle(day, today)}</span>
-        <button
-          type="button"
-          aria-label={`Next ${mode}`}
-          disabled={!canGoForward}
-          onClick={() => setDay(addDays(day, step) > today ? today : addDays(day, step))}
-          className="rounded-full p-2.5 active:bg-surface-2 disabled:opacity-25"
-        >
-          <Icon name="right" />
-        </button>
-      </div>
+      {mode === 'patterns' ? (
+        <PatternsTab />
+      ) : (
+        <>
+          <div className="mb-4 flex items-center justify-between rounded-2xl bg-surface px-2 py-1">
+            <button type="button" aria-label={`Previous ${mode}`} onClick={() => setDay(addDays(day, -step))} className="rounded-full p-2.5 active:bg-surface-2">
+              <Icon name="left" />
+            </button>
+            <span className="font-semibold">{mode === 'day' ? dayTitle(day, today) : weekTitle(day, today)}</span>
+            <button
+              type="button"
+              aria-label={`Next ${mode}`}
+              disabled={!canGoForward}
+              onClick={() => setDay(addDays(day, step) > today ? today : addDays(day, step))}
+              className="rounded-full p-2.5 active:bg-surface-2 disabled:opacity-25"
+            >
+              <Icon name="right" />
+            </button>
+          </div>
 
-      {mode === 'day' ? <DayView day={day} /> : <WeekView monday={startOfWeek(day)} today={today} />}
+          {mode === 'day' ? <DayView day={day} /> : <WeekView monday={startOfWeek(day)} today={today} />}
+        </>
+      )}
     </div>
   )
+}
+
+function PatternsTab() {
+  const cats = useAllCategories()
+  return cats && <Patterns categories={cats.active} />
 }
 
 function dayTitle(day, today) {

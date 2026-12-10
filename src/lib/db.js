@@ -26,6 +26,19 @@ db.version(2)
     }),
   )
 
+// v3: goals get repeat rules ({ repeat: { every, unit, weekdays }, pauses,
+// endsOn, endsAfter }); older goals with only intervalDays still work (see
+// scheduleOf). `meta` holds small app settings like the last backup time.
+db.version(3).stores({ meta: 'key' })
+
+export async function getMeta(key) {
+  return (await db.meta.get(key))?.value
+}
+
+export function setMeta(key, value) {
+  return db.meta.put({ key, value })
+}
+
 export const DEFAULT_CATEGORIES = [
   { name: 'Mood', low: 'Awful', high: 'Great' },
   { name: 'Energy', low: 'Drained', high: 'Energized' },
@@ -79,9 +92,23 @@ export async function moveCategory(id, direction) {
 
 // ---- Goals -----------------------------------------------------------------
 
-export async function addGoal({ name, intervalDays }) {
+/** fields: { name, repeat: { every, unit, weekdays }, endsOn, endsAfter } */
+export async function addGoal(fields) {
   const last = await db.goals.orderBy('order').last()
-  return db.goals.add({ name, intervalDays, createdAt: Date.now(), order: (last?.order ?? -1) + 1 })
+  return db.goals.add({ ...fields, pauses: [], createdAt: Date.now(), order: (last?.order ?? -1) + 1 })
+}
+
+export async function pauseGoal(id, today = dayKey()) {
+  const goal = await db.goals.get(id)
+  return db.goals.update(id, { pauses: [...(goal.pauses ?? []), { from: today, to: null }] })
+}
+
+export async function resumeGoal(id, today = dayKey()) {
+  const goal = await db.goals.get(id)
+  const pauses = (goal.pauses ?? [])
+    .map((p) => (p.to ? p : { ...p, to: today }))
+    .filter((p) => p.from < p.to) // paused and resumed the same day → no pause at all
+  return db.goals.update(id, { pauses })
 }
 
 export function updateGoal(id, changes) {
@@ -101,6 +128,11 @@ export async function setCompletion(goalId, day, status) {
   if (!status) return existing && db.completions.delete(existing.id)
   if (existing) return db.completions.update(existing.id, { status })
   return db.completions.add({ goalId, day, status })
+}
+
+/** Mark several unmarked days at once (e.g. all unaccounted days as "not today"). */
+export function markDays(goalId, days, status) {
+  return db.completions.bulkAdd(days.map((day) => ({ goalId, day, status })))
 }
 
 /** Quick tap: done ↔ cleared (a skip becomes done). */

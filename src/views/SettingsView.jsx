@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react'
 import Sheet from '../components/Sheet'
 import { Icon } from '../components/Icon'
-import { addCategory, eraseAll, exportData, importData, moveCategory, updateCategory, validateBackup } from '../lib/db'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { addCategory, eraseAll, getMeta, importData, moveCategory, updateCategory, validateBackup } from '../lib/db'
+import { saveBackup } from '../lib/backup'
 import { useCategories } from '../lib/hooks'
-import { dayKey } from '../lib/dates'
+import { timeAgo } from '../lib/dates'
 
 export default function SettingsView() {
   return (
@@ -146,27 +148,7 @@ function DataSection() {
   const fileRef = useRef(null)
   const [message, setMessage] = useState(null)
 
-  async function doExport() {
-    const backup = await exportData()
-    const name = `moody-backup-${dayKey()}.json`
-    const file = new File([JSON.stringify(backup, null, 2)], name, { type: 'application/json' })
-
-    // On phones, the share sheet lets people save to Files / Drive / etc.
-    if (navigator.canShare?.({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: 'Moody backup' })
-        return
-      } catch (e) {
-        if (e.name === 'AbortError') return
-      }
-    }
-    const url = URL.createObjectURL(file)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = name
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
+  const lastBackupAt = useLiveQuery(() => getMeta('lastBackupAt'), [])
 
   async function doImport(e) {
     const file = e.target.files?.[0]
@@ -199,8 +181,13 @@ function DataSection() {
       description="Your data only exists on this device. Save a backup now and then. It's the only way to recover if you clear your browser or switch phones."
     >
       <div className="divide-y divide-line overflow-hidden rounded-2xl bg-surface">
-        <button type="button" onClick={doExport} className={btn}>
-          Save a backup file
+        <button type="button" onClick={saveBackup} className={btn}>
+          <span>
+            Save a backup file
+            <span className="block text-xs font-normal text-ink-2">
+              {lastBackupAt ? `Last saved ${timeAgo(lastBackupAt)}` : 'No backup saved on this device yet'}
+            </span>
+          </span>
         </button>
         <button type="button" onClick={() => fileRef.current.click()} className={btn}>
           Restore from backup

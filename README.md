@@ -40,10 +40,21 @@ menu → Install app). After the first visit it works offline.
   rename, reorder, add, and remove them. Removing hides a category but keeps its
   past ratings; it can be restored. Convention: **5 is always the best**, so one
   color scale works for everything.
-- **Goals:** repeat every N days, counted **from the last check-off** (done
-  Monday, every 3 days → due Thursday). A streak is check-offs in a row that each
-  landed on time, and it stays alive until a check-off is late. Past days
-  can be toggled from the history grid to fix a missed check-off.
+- **Goals:** repeat every N days, weeks or months. Two kinds:
+  - *Set schedule* (every day, or chosen weekdays, optionally every Nth week):
+    each scheduled day needs a ✓ or ✗; unmarked past days show as
+    "unaccounted for" and can be bulk-marked "not today".
+  - *Flexible* (every N days/weeks/months with no weekdays): counted **from
+    the last check-off**; late goals say "Ready since …".
+  Goals can be paused (paused days never count against you), and can end on a
+  date or after N check-offs (then they move to "Finished"). Changing a
+  schedule applies from that day on (`repeatSince`), so history isn't re-judged.
+  Older goals with only `intervalDays` are read through `scheduleOf()`.
+- **Patterns** (Trends tab): ratings by time of day, and average ratings on
+  days each goal was done vs. other days. Computed on-device.
+- **Safety nudges:** the Check in tab suggests installing to the home screen
+  (browsers may clear data for sites that aren't installed) and, once
+  installed, a backup if the last one is over 30 days old.
 - **Backup:** Settings → Save a backup file (JSON). Restore replaces everything
   on the device. This is the only way to move data between devices or recover
   after clearing browser data.
@@ -53,7 +64,9 @@ menu → Install app). After the first visit it works offline.
 | Path | What |
 |---|---|
 | `src/lib/db.js` | Dexie schema, default categories, all writes, backup/restore |
-| `src/lib/goals.js` | Due dates, status, streaks (tested in `goals.test.js`) |
+| `src/lib/goals.js` | Repeat rules, status, pauses, streaks (tested in `goals.test.js`) |
+| `src/lib/insights.js` | Time-of-day and goal-vs-rating patterns (tested) |
+| `src/lib/backup.js` | Save a backup file, install detection |
 | `src/lib/dates.js` | Local day keys and DST-safe day math |
 | `src/lib/stats.js` | Averages and per-day grouping |
 | `src/lib/score.js` | 1–5 color ramp (one hue, brighter = better) |

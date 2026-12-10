@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import Sheet from '../components/Sheet'
 import { Icon } from '../components/Icon'
-import { addGoal, db, deleteGoal, setCompletion, toggleCompletion, updateGoal } from '../lib/db'
-import { compareGoals, goalStatus, goalStreaks, intervalLabel, statusText } from '../lib/goals'
+import { addGoal, db, deleteGoal, markDays, pauseGoal, resumeGoal, setCompletion, toggleCompletion, updateGoal } from '../lib/db'
+import {
+  WEEK_ORDER, compareGoals, endLabel, goalStatus, goalStreaks, isFixed, isPausedOn, isScheduled, scheduleLabel, scheduleOf,
+  startDay, statusText, unaccountedDays,
+} from '../lib/goals'
 import { addDays, dayKey, formatDay, parseDayKey } from '../lib/dates'
 
 function useGoals(today) {
@@ -21,7 +24,8 @@ function useGoals(today) {
           marks: m,
           doneCount: done.length,
           status: goalStatus(goal, done, today, skipped),
-          streaks: goalStreaks(goal.intervalDays, done, today),
+          streaks: goalStreaks(goal, done, today),
+          unaccounted: unaccountedDays(goal, done, skipped, today),
         }
       })
       .sort(compareGoals)
@@ -37,7 +41,19 @@ export default function GoalsView() {
   const [open, setOpen] = useState(null)
 
   if (!items) return null
-  const dueCount = items.filter((i) => TO_DO.has(i.status.state)).length
+  const active = items.filter((i) => i.status.state !== 'finished')
+  const finished = items.filter((i) => i.status.state === 'finished')
+  const dueCount = active.filter((i) => TO_DO.has(i.status.state)).length
+  const card = (item) => (
+    <GoalCard
+      key={item.goal.id}
+      item={item}
+      today={today}
+      expanded={open === item.goal.id}
+      onToggleExpand={() => setOpen(open === item.goal.id ? null : item.goal.id)}
+      onEdit={() => setEditing(item.goal)}
+    />
+  )
 
   return (
     <div>
@@ -45,7 +61,7 @@ export default function GoalsView() {
         <div>
           <h1 className="text-2xl font-bold">Goals</h1>
           <p className="text-sm text-ink-2">
-            {items.length === 0 ? 'Things you want to keep doing' : dueCount ? `${dueCount} to do today` : 'All caught up for today'}
+            {active.length === 0 ? 'Things you want to keep doing' : dueCount ? `${dueCount} to do today` : 'All caught up for today'}
           </p>
         </div>
         <button type="button" onClick={() => setEditing('new')} className="flex items-center gap-1 rounded-full bg-accent-strong px-4 py-2 text-sm font-semibold text-white">
@@ -59,19 +75,16 @@ export default function GoalsView() {
         </div>
       ) : (
         <>
-          <ul className="flex flex-col gap-3">
-            {items.map((item) => (
-              <GoalCard
-                key={item.goal.id}
-                item={item}
-                today={today}
-                expanded={open === item.goal.id}
-                onToggleExpand={() => setOpen(open === item.goal.id ? null : item.goal.id)}
-                onEdit={() => setEditing(item.goal)}
-              />
-            ))}
-          </ul>
-          <p className="mt-4 px-1 text-center text-xs text-ink-2">Tap a circle to check it off · press and hold for “not today”</p>
+          <ul className="flex flex-col gap-3">{active.map(card)}</ul>
+          {active.length > 0 && (
+            <p className="mt-4 px-1 text-center text-xs text-ink-2">Tap a circle to check it off · press and hold for “not today”</p>
+          )}
+          {finished.length > 0 && (
+            <details className="mt-6">
+              <summary className="cursor-pointer px-1 text-sm font-semibold text-ink-2">Finished ({finished.length})</summary>
+              <ul className="mt-3 flex flex-col gap-3">{finished.map(card)}</ul>
+            </details>
+          )}
         </>
       )}
 
@@ -87,6 +100,8 @@ const STATUS_STYLE = {
   overdue: 'text-accent',
   unaccounted: 'text-warn',
   upcoming: 'text-ink-2',
+  paused: 'text-ink-2',
+  finished: 'text-good',
 }
 
 const HOLD_MS = 450
@@ -162,7 +177,8 @@ function CircleMark({ state }) {
 }
 
 function GoalCard({ item, today, expanded, onToggleExpand, onEdit }) {
-  const { goal, status, streaks, marks, doneCount } = item
+  const { goal, status, streaks, marks, doneCount, unaccounted } = item
+  const quiet = status.state === 'paused' || status.state === 'finished'
   const [menu, setMenu] = useState(false)
   const done = status.state === 'done'
   const skipped = status.state === 'skipped'
@@ -181,7 +197,7 @@ function GoalCard({ item, today, expanded, onToggleExpand, onEdit }) {
           {...hold}
           aria-label={done ? `${goal.name}: done today. Tap to undo, hold for options` : `Mark ${goal.name} done today. Hold for options`}
           aria-haspopup="menu"
-          className="shrink-0 touch-manipulation select-none rounded-full [-webkit-touch-callout:none]"
+          className={`shrink-0 touch-manipulation select-none rounded-full [-webkit-touch-callout:none] ${quiet ? 'opacity-40' : ''}`}
         >
           <CircleMark state={status.state} />
         </button>
@@ -190,7 +206,7 @@ function GoalCard({ item, today, expanded, onToggleExpand, onEdit }) {
           <div className={`truncate font-semibold ${done || skipped ? 'text-ink-2 line-through decoration-ink-2/50' : ''}`}>{goal.name}</div>
           <div className="text-sm">
             <span className={STATUS_STYLE[status.state]}>{statusText(status)}</span>
-            <span className="text-ink-2"> · {intervalLabel(goal.intervalDays)}</span>
+            <span className="text-ink-2"> · {scheduleLabel(goal)}</span>
           </div>
         </button>
 
@@ -204,7 +220,9 @@ function GoalCard({ item, today, expanded, onToggleExpand, onEdit }) {
 
       {menu && <MarkMenu current={done ? 'done' : skipped ? 'skipped' : null} onChoose={choose} onClose={() => setMenu(false)} />}
 
-      {expanded && <GoalDetails goal={goal} marks={marks} doneCount={doneCount} streaks={streaks} today={today} onEdit={onEdit} />}
+      {expanded && (
+        <GoalDetails goal={goal} status={status} marks={marks} doneCount={doneCount} streaks={streaks} unaccounted={unaccounted} today={today} onEdit={onEdit} />
+      )}
     </li>
   )
 }
@@ -260,9 +278,29 @@ function MarkMenu({ current, onChoose, onClose }) {
 
 const CYCLE = { undefined: 'done', done: 'skipped', skipped: null }
 
-function GoalDetails({ goal, marks, doneCount, streaks, today, onEdit }) {
+function GoalDetails({ goal, status, marks, doneCount, streaks, unaccounted, today, onEdit }) {
+  const paused = isPausedOn(goal, today)
+  const ends = endLabel(goal, doneCount)
+  const n = unaccounted.length
+
   return (
     <div className="border-t border-line p-4">
+      {n > 0 && (
+        <div className="mb-4 rounded-xl border border-warn/40 p-3 text-sm">
+          <p>
+            {n === 1 ? '1 past day has' : `${n} past days have`} no mark yet. Tap {n === 1 ? 'it' : 'them'} on the calendar below,
+            or:
+          </p>
+          <button
+            type="button"
+            onClick={() => markDays(goal.id, unaccounted, 'skipped')}
+            className="mt-2 rounded-full bg-surface-2 px-4 py-2 font-medium"
+          >
+            Mark {n === 1 ? 'it' : `all ${n}`} as “not today”
+          </button>
+        </div>
+      )}
+
       <div className="mb-4 grid grid-cols-3 gap-2 text-center">
         <Stat label="Current streak" value={streaks.current} />
         <Stat label="Best streak" value={streaks.best} />
@@ -271,11 +309,24 @@ function GoalDetails({ goal, marks, doneCount, streaks, today, onEdit }) {
 
       <GoalCalendar goal={goal} marks={marks} today={today} />
 
-      <div className="mt-4 flex justify-end">
-        <button type="button" onClick={onEdit} className="flex items-center gap-1.5 rounded-full bg-surface-2 px-4 py-2 text-sm">
-          <Icon name="edit" className="h-4 w-4" /> Edit goal
-        </button>
+      <div className="mt-4 flex items-center justify-between gap-2">
+        <span className="text-xs text-ink-2">{ends}</span>
+        <div className="flex gap-2">
+          {status.state !== 'finished' && (
+            <button
+              type="button"
+              onClick={() => (paused ? resumeGoal(goal.id, today) : pauseGoal(goal.id, today))}
+              className="rounded-full bg-surface-2 px-4 py-2 text-sm"
+            >
+              {paused ? 'Resume' : 'Pause'}
+            </button>
+          )}
+          <button type="button" onClick={onEdit} className="flex items-center gap-1.5 rounded-full bg-surface-2 px-4 py-2 text-sm">
+            <Icon name="edit" className="h-4 w-4" /> Edit
+          </button>
+        </div>
       </div>
+      {paused && <p className="mt-2 text-xs text-ink-2">Paused days don’t count against you or break your streak.</p>}
     </div>
   )
 }
@@ -292,6 +343,9 @@ function GoalCalendar({ goal, marks, today }) {
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
   }
   const isCurrent = month === today.slice(0, 7)
+  const s = scheduleOf(goal)
+  const fixed = isFixed(s)
+  const start = startDay(goal)
 
   return (
     <div>
@@ -314,7 +368,10 @@ function GoalCalendar({ goal, marks, today }) {
           const d = addDays(first, i)
           const mark = marks.get(d)
           const future = d > today
-          const label = `${formatDay(d)}: ${mark === 'done' ? 'done' : mark === 'skipped' ? 'not today' : 'no mark'}`
+          const paused = isPausedOn(goal, d)
+          // Days the goal wasn't scheduled (or was paused) are shown faded.
+          const off = paused || (fixed && (d < start || !isScheduled(goal, s, d)))
+          const label = `${formatDay(d)}: ${mark === 'done' ? 'done' : mark === 'skipped' ? 'not today' : paused ? 'paused' : 'no mark'}`
           return (
             <button
               key={d}
@@ -329,7 +386,9 @@ function GoalCalendar({ goal, marks, today }) {
                     ? 'border-2 border-danger text-ink-2 line-through decoration-danger decoration-2'
                     : future
                       ? 'text-ink-2/30'
-                      : 'bg-surface-2 text-ink'
+                      : off
+                        ? 'text-ink-2/50'
+                        : 'bg-surface-2 text-ink'
               } ${d === today ? 'outline-2 outline-offset-2 outline-ink-2' : ''}`}
             >
               {i + 1}
@@ -341,6 +400,12 @@ function GoalCalendar({ goal, marks, today }) {
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
         <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-good" /> Done</span>
         <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded border-2 border-danger" /> Not today</span>
+        {fixed && s.unit === 'week' && (
+          <span className="flex items-center gap-1.5"><span className="text-ink-2/50">12</span> Not scheduled</span>
+        )}
+        {goal.pauses?.length > 0 && (
+          <span className="flex items-center gap-1.5"><span className="text-ink-2/50">12</span> Paused</span>
+        )}
         <span>Tap a past day to change it</span>
       </div>
     </div>
@@ -356,26 +421,61 @@ function Stat({ label, value }) {
   )
 }
 
-const PRESETS = [
-  { n: 1, label: 'Daily' },
-  { n: 2, label: 'Every 2 days' },
-  { n: 3, label: 'Every 3 days' },
-  { n: 7, label: 'Weekly' },
+const QUICK = [
+  { label: 'Every day', repeat: { every: 1, unit: 'day', weekdays: [] } },
+  { label: 'Weekdays', repeat: { every: 1, unit: 'week', weekdays: [1, 2, 3, 4, 5] } },
+  { label: 'Every 3 days', repeat: { every: 3, unit: 'day', weekdays: [] } },
+  { label: 'Once a week', repeat: { every: 1, unit: 'week', weekdays: [] } },
 ]
+const UNITS = ['day', 'week', 'month']
+const MAX_EVERY = { day: 365, week: 52, month: 24 }
+const DAY_LETTER = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
+const sameRepeat = (a, b) =>
+  a.every === b.every && a.unit === b.unit && [...a.weekdays].sort().join() === [...b.weekdays].sort().join()
 
 function GoalEditor({ goal, onClose }) {
+  const today = dayKey()
+  const initial = goal ? scheduleOf(goal) : QUICK[0].repeat
   const [name, setName] = useState(goal?.name ?? '')
-  const [interval, setIntervalDays] = useState(goal?.intervalDays ?? 1)
-  const [custom, setCustom] = useState(goal ? !PRESETS.some((p) => p.n === goal.intervalDays) : false)
+  const [every, setEvery] = useState(String(initial.every))
+  const [unit, setUnit] = useState(initial.unit)
+  const [weekdays, setWeekdays] = useState(initial.weekdays)
+  const [ends, setEnds] = useState(goal?.endsOn ? 'on' : goal?.endsAfter ? 'after' : 'never')
+  const [endsOn, setEndsOn] = useState(goal?.endsOn ?? addDays(today, 30))
+  const [endsAfter, setEndsAfter] = useState(String(goal?.endsAfter ?? 30))
 
-  const valid = name.trim() && Number.isInteger(interval) && interval >= 1 && interval <= 365
+  const n = parseInt(every, 10)
+  const repeat = { every: n, unit, weekdays: unit === 'week' ? weekdays : [] }
+  const after = parseInt(endsAfter, 10)
+  const valid =
+    name.trim() &&
+    Number.isInteger(n) && n >= 1 && n <= MAX_EVERY[unit] &&
+    (ends !== 'on' || endsOn >= today) &&
+    (ends !== 'after' || (Number.isInteger(after) && after >= 1 && after <= 9999))
+
+  const toggleDay = (d) => setWeekdays((w) => (w.includes(d) ? w.filter((x) => x !== d) : [...w, d]))
+  const pickQuick = (q) => {
+    setEvery(String(q.repeat.every))
+    setUnit(q.repeat.unit)
+    setWeekdays(q.repeat.weekdays)
+  }
 
   async function save(e) {
     e.preventDefault()
     if (!valid) return
-    const data = { name: name.trim(), intervalDays: interval }
-    if (goal) await updateGoal(goal.id, data)
-    else await addGoal(data)
+    const data = {
+      name: name.trim(),
+      repeat,
+      endsOn: ends === 'on' ? endsOn : null,
+      endsAfter: ends === 'after' ? after : null,
+    }
+    if (goal) {
+      // A new schedule only applies from today, so past days aren't re-judged.
+      if (!sameRepeat(scheduleOf(goal), repeat)) data.repeatSince = today
+      await updateGoal(goal.id, data)
+    } else {
+      await addGoal(data)
+    }
     onClose()
   }
 
@@ -386,9 +486,12 @@ function GoalEditor({ goal, onClose }) {
     }
   }
 
+  const box = 'rounded-xl border border-line bg-surface-2 text-base focus:outline-2 focus:outline-accent'
+  const fixed = isFixed(repeat)
+
   return (
     <Sheet title={goal ? 'Edit goal' : 'New goal'} onClose={onClose}>
-      <form onSubmit={save} className="flex flex-col gap-4">
+      <form onSubmit={save} className="flex flex-col gap-5">
         <label className="block">
           <span className="mb-1.5 block text-sm text-ink-2">Goal</span>
           <input
@@ -402,32 +505,106 @@ function GoalEditor({ goal, onClose }) {
         </label>
 
         <div>
-          <span className="mb-1.5 block text-sm text-ink-2">How often?</span>
-          <div className="flex flex-wrap gap-2">
-            {PRESETS.map((p) => (
-              <Chip key={p.n} active={!custom && interval === p.n} onClick={() => { setCustom(false); setIntervalDays(p.n) }}>
-                {p.label}
+          <span className="mb-1.5 block text-sm text-ink-2">Repeats every</span>
+          <div className="flex gap-2">
+            <input
+              type="number"
+              inputMode="numeric"
+              aria-label="How many"
+              min={1}
+              max={MAX_EVERY[unit]}
+              value={every}
+              onChange={(e) => setEvery(e.target.value)}
+              className={`${box} w-20 p-3 text-center`}
+            />
+            <select
+              aria-label="Unit"
+              value={unit}
+              onChange={(e) => setUnit(e.target.value)}
+              className={`${box} min-w-28 p-3 [color-scheme:dark]`}
+            >
+              {UNITS.map((u) => (
+                <option key={u} value={u}>{n === 1 || !n ? u : `${u}s`}</option>
+              ))}
+            </select>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {QUICK.map((q) => (
+              <Chip key={q.label} active={sameRepeat(repeat, q.repeat)} onClick={() => pickQuick(q)}>
+                {q.label}
               </Chip>
             ))}
-            <Chip active={custom} onClick={() => setCustom(true)}>Custom</Chip>
           </div>
-          {custom && (
-            <label className="mt-3 flex items-center gap-2 text-sm">
-              Every
+        </div>
+
+        {unit === 'week' && (
+          <div>
+            <span className="mb-1.5 block text-sm text-ink-2">On these days</span>
+            <div className="flex justify-between">
+              {WEEK_ORDER.map((d) => {
+                const on = weekdays.includes(d)
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    aria-pressed={on}
+                    aria-label={parseDayKey(addDays('2026-12-06', d)).toLocaleDateString(undefined, { weekday: 'long' })}
+                    onClick={() => toggleDay(d)}
+                    className={`flex h-10 w-10 items-center justify-center rounded-full border text-sm ${
+                      on ? 'border-accent-strong bg-accent-strong font-semibold text-white' : 'border-line text-ink'
+                    }`}
+                  >
+                    {DAY_LETTER[d]}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        <p className="-mt-2 text-xs text-ink-2">
+          {fixed
+            ? 'Each scheduled day is its own chance. Skipped days just need a ✓ or ✗.'
+            : 'Counts from the last time you check it off.'}
+          {unit === 'week' && !weekdays.length && ' Pick days above for a set schedule.'}
+        </p>
+
+        <fieldset>
+          <legend className="mb-1.5 text-sm text-ink-2">Ends</legend>
+          <div className="divide-y divide-line rounded-xl bg-surface-2">
+            <Radio checked={ends === 'never'} onChange={() => setEnds('never')}>Never</Radio>
+            <Radio checked={ends === 'on'} onChange={() => setEnds('on')}>
+              On
+              <input
+                type="date"
+                aria-label="End date"
+                value={endsOn}
+                min={today}
+                onFocus={() => setEnds('on')}
+                onChange={(e) => setEndsOn(e.target.value)}
+                className="rounded-lg border border-line bg-surface px-2 py-1.5 text-base [color-scheme:dark]"
+              />
+            </Radio>
+            <Radio checked={ends === 'after'} onChange={() => setEnds('after')}>
+              After
               <input
                 type="number"
                 inputMode="numeric"
+                aria-label="Number of check-offs"
                 min={1}
-                max={365}
-                value={Number.isNaN(interval) ? '' : interval}
-                onChange={(e) => setIntervalDays(parseInt(e.target.value, 10))}
-                className="w-20 rounded-xl bg-surface-2 p-2.5 text-center text-base focus:outline-2 focus:outline-accent"
+                value={endsAfter}
+                onFocus={() => setEnds('after')}
+                onChange={(e) => setEndsAfter(e.target.value)}
+                className="w-20 rounded-lg border border-line bg-surface px-2 py-1.5 text-center text-base"
               />
-              days
-            </label>
-          )}
-          <p className="mt-2 text-xs text-ink-2">The countdown starts from the last time you check it off.</p>
-        </div>
+              check-offs
+            </Radio>
+          </div>
+        </fieldset>
+
+        {goal && !sameRepeat(scheduleOf(goal), repeat) && (
+          <p className="-mt-2 text-xs text-ink-2">The new schedule starts today. Past days keep their marks.</p>
+        )}
 
         <button type="submit" disabled={!valid} className="h-12 rounded-2xl bg-accent-strong font-semibold text-white disabled:opacity-40">
           {goal ? 'Save changes' : 'Add goal'}
@@ -439,6 +616,15 @@ function GoalEditor({ goal, onClose }) {
         )}
       </form>
     </Sheet>
+  )
+}
+
+function Radio({ checked, onChange, children }) {
+  return (
+    <label className="flex min-h-13 items-center gap-3 px-3 py-2">
+      <input type="radio" name="ends" checked={checked} onChange={onChange} className="h-5 w-5 accent-accent-strong" />
+      <span className="flex items-center gap-2">{children}</span>
+    </label>
   )
 }
 

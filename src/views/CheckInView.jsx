@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import CheckInForm from '../components/CheckInForm'
+import SafetyNudge from '../components/SafetyNudge'
 import { addCheckin } from '../lib/db'
 import { useCategories, useLastCheckin } from '../lib/hooks'
 import { timeAgo } from '../lib/dates'
@@ -38,6 +39,8 @@ export default function CheckInView({ onNavigate }) {
           {last ? `Last check-in ${timeAgo(last.createdAt)}` : 'How are you doing right now?'}
         </p>
       </header>
+
+      <SafetyNudge />
 
       {categories.length === 0 ? (
         <div className="rounded-2xl bg-surface p-6 text-center text-ink-2">
