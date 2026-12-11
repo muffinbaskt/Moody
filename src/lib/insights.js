@@ -2,6 +2,7 @@
 // Everything is computed on-device from the check-ins already stored.
 
 import { average, groupByDay } from './stats.js'
+import { dayKey as dayKeyOf } from './dates.js'
 
 export const SLOTS = [
   { id: 'morning', label: 'Morning', hours: '5a–12p' },
@@ -29,13 +30,13 @@ export function byTimeOfDay(checkins) {
 }
 
 /**
- * Average rating on days a goal was checked off vs. other days with check-ins.
+ * Average rating on a set of days (a goal done, a tag used) vs. other days with check-ins.
  * Each day counts once (its own average), however many check-ins it has.
- * @param doneDays Set of day keys the goal was done
- * @param fromDay  only days on/after this (when the goal existed)
+ * @param doneDays Set of day keys in the group
+ * @param fromDay  only days on/after this
  * @returns { done: { avg, n } | null, other: { avg, n } | null }
  */
-export function goalVsRating(checkins, doneDays, categoryId, fromDay = '') {
+export function compareDays(checkins, doneDays, categoryId, fromDay = '') {
   const done = []
   const other = []
   for (const [day, list] of groupByDay(checkins)) {
@@ -49,3 +50,15 @@ export function goalVsRating(checkins, doneDays, categoryId, fromDay = '') {
 
 /** Fewest days needed on each side before a comparison is shown. */
 export const MIN_DAYS = 3
+
+/** tagId → Set of day keys that had a check-in with that tag. */
+export function tagDays(checkins) {
+  const map = new Map()
+  for (const c of checkins) {
+    for (const id of c.tagIds ?? []) {
+      if (!map.has(id)) map.set(id, new Set())
+      map.get(id).add(dayKeyOf(c.createdAt))
+    }
+  }
+  return map
+}

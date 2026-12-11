@@ -20,3 +20,11 @@ export function useCheckins(startMs, endMs) {
 export function useLastCheckin() {
   return useLiveQuery(() => db.checkins.orderBy('createdAt').last(), [])
 }
+
+/** Tags in display order (live-updating). */
+export function useTags({ includeArchived = false } = {}) {
+  return useLiveQuery(async () => {
+    const all = await db.tags.orderBy('order').toArray()
+    return includeArchived ? all : all.filter((t) => !t.archived)
+  }, [includeArchived])
+}

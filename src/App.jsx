@@ -5,6 +5,8 @@ import GoalsView from './views/GoalsView'
 import SettingsView from './views/SettingsView'
 import { Icon } from './components/Icon'
 import UpdateBanner from './components/UpdateBanner'
+import UndoToast from './components/UndoToast'
+import Welcome from './components/Welcome'
 
 const TABS = [
   { id: 'checkin', label: 'Check in', icon: 'plus', View: CheckInView },
@@ -23,6 +25,9 @@ export default function App() {
         <UpdateBanner />
         <View onNavigate={setTab} />
       </main>
+
+      <UndoToast />
+      <Welcome />
 
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-line bg-bg/95 backdrop-blur">
         <div className="mx-auto flex max-w-lg">

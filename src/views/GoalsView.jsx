@@ -8,6 +8,7 @@ import {
   startDay, statusText, unaccountedDays,
 } from '../lib/goals'
 import { addDays, dayKey, formatDay, parseDayKey } from '../lib/dates'
+import { offerUndo } from '../lib/undo'
 
 function useGoals(today) {
   return useLiveQuery(async () => {
@@ -293,7 +294,7 @@ function GoalDetails({ goal, status, marks, doneCount, streaks, unaccounted, tod
           </p>
           <button
             type="button"
-            onClick={() => markDays(goal.id, unaccounted, 'skipped')}
+            onClick={async () => offerUndo(`${n} ${n === 1 ? 'day' : 'days'} marked “not today”`, await markDays(goal.id, unaccounted, 'skipped'))}
             className="mt-2 rounded-full bg-surface-2 px-4 py-2 font-medium"
           >
             Mark {n === 1 ? 'it' : `all ${n}`} as “not today”
@@ -480,10 +481,9 @@ function GoalEditor({ goal, onClose }) {
   }
 
   async function remove() {
-    if (confirm(`Delete “${goal.name}” and all of its history? This can't be undone.`)) {
-      await deleteGoal(goal.id)
-      onClose()
-    }
+    const undo = await deleteGoal(goal.id)
+    onClose()
+    offerUndo(`“${goal.name}” deleted`, undo)
   }
 
   const box = 'rounded-xl border border-line bg-surface-2 text-base focus:outline-2 focus:outline-accent'

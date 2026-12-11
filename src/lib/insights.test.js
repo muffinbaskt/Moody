@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { byTimeOfDay, goalVsRating, slotOf } from './insights.js'
+import { byTimeOfDay, compareDays, slotOf, tagDays } from './insights.js'
 
 const at = (day, hour, mood) => ({ createdAt: new Date(`${day}T${String(hour).padStart(2, '0')}:30:00`).getTime(), ratings: { 1: mood } })
 
@@ -23,6 +23,15 @@ test('goal vs rating weighs each day once', () => {
     at('2026-12-03', 8, 4), // done
     at('2026-11-20', 8, 1), // before the goal existed: ignored
   ]
-  const r = goalVsRating(checkins, new Set(['2026-12-01', '2026-12-03']), 1, '2026-12-01')
+  const r = compareDays(checkins, new Set(['2026-12-01', '2026-12-03']), 1, '2026-12-01')
   assert.deepEqual(r, { done: { avg: 4, n: 2 }, other: { avg: 2, n: 1 } })
+})
+
+test('tag days: a day counts if any check-in that day has the tag', () => {
+  const a = { ...at('2026-12-01', 8, 3), tagIds: [1] }
+  const b = { ...at('2026-12-01', 20, 3), tagIds: [2] }
+  const c = { ...at('2026-12-02', 8, 3), tagIds: [1, 2] }
+  const m = tagDays([a, b, c, at('2026-12-03', 8, 3)])
+  assert.deepEqual([...m.get(1)], ['2026-12-01', '2026-12-02'])
+  assert.deepEqual([...m.get(2)], ['2026-12-01', '2026-12-02'])
 })

@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../lib/db'
-import { useCheckins } from '../lib/hooks'
+import { useCheckins, useTags } from '../lib/hooks'
 import { addDays, dayBounds, dayKey } from '../lib/dates'
-import { MIN_DAYS, SLOTS, byTimeOfDay, goalVsRating } from '../lib/insights'
+import { MIN_DAYS, SLOTS, byTimeOfDay, compareDays, tagDays } from '../lib/insights'
 import { fillFor, inkOn } from '../lib/score'
 import { formatScore } from '../lib/stats'
 
@@ -23,6 +23,7 @@ export default function Patterns({ categories }) {
   const [start] = range ? dayBounds(fromDay) : [0]
   const [, end] = dayBounds(today)
   const checkins = useCheckins(start, end)
+  const tags = useTags({ includeArchived: true })
   const goals = useLiveQuery(async () => {
     const [goals, done] = await Promise.all([
       db.goals.orderBy('order').toArray(),
@@ -31,7 +32,7 @@ export default function Patterns({ categories }) {
     return goals.map((g) => ({ goal: g, done: new Set(done.filter((c) => c.goalId === g.id).map((c) => c.day)) }))
   }, [])
 
-  if (!checkins || !goals) return null
+  if (!checkins || !goals || !tags) return null
 
   return (
     <div className="flex flex-col gap-3">
@@ -51,6 +52,7 @@ export default function Patterns({ categories }) {
       </div>
 
       <TimeOfDay checkins={checkins} categories={categories} />
+      <TagsVsRatings checkins={checkins} categories={categories} tags={tags} />
       <GoalsVsRatings checkins={checkins} categories={categories} goals={goals} fromDay={fromDay} />
 
       <p className="px-1 text-xs text-ink-2">These are patterns, not causes. They get more reliable the more you check in.</p>
@@ -128,7 +130,7 @@ function TimeOfDay({ checkins, categories }) {
   )
 }
 
-// ---- Goals vs ratings ------------------------------------------------------
+// ---- Goals & tags vs ratings -------------------------------------------------
 
 function GoalsVsRatings({ checkins, categories, goals, fromDay }) {
   if (goals.length === 0) {
@@ -138,41 +140,75 @@ function GoalsVsRatings({ checkins, categories, goals, fromDay }) {
       </Card>
     )
   }
-
   return (
     <Card title="Goals and how you feel" subtitle="Average rating on days you did each goal vs. other days">
-      <div className="mb-3 flex gap-4 text-xs text-ink-2">
-        <span className="flex items-center gap-1.5"><Dot done /> Days done</span>
-        <span className="flex items-center gap-1.5"><Dot /> Other days</span>
-      </div>
+      <Legend inLabel="Days done" />
       <div className="flex flex-col divide-y divide-line">
-        {goals.map(({ goal, done }) => (
-          <GoalRows key={goal.id} goal={goal} done={done} checkins={checkins} categories={categories} fromDay={fromDay} />
+        {goals.map(({ goal, done }) => {
+          // Compare from when the goal was created (schedule changes don't matter here).
+          const created = dayKey(goal.createdAt)
+          return (
+            <Comparison
+              key={goal.id}
+              name={goal.name}
+              days={done}
+              inWord="done"
+              checkins={checkins}
+              categories={categories}
+              from={created > fromDay ? created : fromDay}
+            />
+          )
+        })}
+      </div>
+    </Card>
+  )
+}
+
+function TagsVsRatings({ checkins, categories, tags }) {
+  const byTag = tagDays(checkins)
+  const used = tags.filter((t) => byTag.has(t.id)).sort((a, b) => byTag.get(b.id).size - byTag.get(a.id).size)
+  if (used.length === 0) {
+    return (
+      <Card title="Tags and how you feel">
+        <p className="text-sm text-ink-2">Add tags to your check-ins (like “Slept badly” or “Outside”) to see how they line up with your ratings.</p>
+      </Card>
+    )
+  }
+  return (
+    <Card title="Tags and how you feel" subtitle="Average rating on days with each tag vs. days without">
+      <Legend inLabel="With tag" />
+      <div className="flex flex-col divide-y divide-line">
+        {used.map((t) => (
+          <Comparison key={t.id} name={t.name} days={byTag.get(t.id)} inWord="with" checkins={checkins} categories={categories} from="" />
         ))}
       </div>
     </Card>
   )
 }
 
-function GoalRows({ goal, done, checkins, categories, fromDay }) {
-  // Compare from when the goal was created (schedule changes don't matter here).
-  const created = dayKey(goal.createdAt)
-  const from = created > fromDay ? created : fromDay
-  const rows = categories.map((c) => ({ c, r: goalVsRating(checkins, done, c.id, from) }))
-  const nDone = Math.max(0, ...rows.map(({ r }) => r.done?.n ?? 0))
+function Legend({ inLabel }) {
+  return (
+    <div className="mb-3 flex gap-4 text-xs text-ink-2">
+      <span className="flex items-center gap-1.5"><Dot done /> {inLabel}</span>
+      <span className="flex items-center gap-1.5"><Dot /> Other days</span>
+    </div>
+  )
+}
+
+function Comparison({ name, days, inWord, checkins, categories, from }) {
+  const rows = categories.map((c) => ({ c, r: compareDays(checkins, days, c.id, from) }))
+  const nIn = Math.max(0, ...rows.map(({ r }) => r.done?.n ?? 0))
   const nOther = Math.max(0, ...rows.map(({ r }) => r.other?.n ?? 0))
-  const enough = nDone >= MIN_DAYS && nOther >= MIN_DAYS
+  const enough = nIn >= MIN_DAYS && nOther >= MIN_DAYS
 
   return (
     <div className="py-3 first:pt-0 last:pb-0">
       <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h3 className="truncate text-sm font-semibold">{goal.name}</h3>
-        <span className="shrink-0 text-[11px] text-ink-2">{nDone} done · {nOther} other</span>
+        <h3 className="truncate text-sm font-semibold">{name}</h3>
+        <span className="shrink-0 text-[11px] text-ink-2">{nIn} {inWord} · {nOther} other</span>
       </div>
       {!enough ? (
-        <p className="text-xs text-ink-2">
-          Needs at least {MIN_DAYS} days of each with check-ins.
-        </p>
+        <p className="text-xs text-ink-2">Needs at least {MIN_DAYS} days of each with check-ins.</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {rows.map(({ c, r }) =>

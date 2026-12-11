@@ -34,8 +34,15 @@ menu → Install app). After the first visit it works offline.
 
 ## How it works
 
-- **Check-ins:** each check-in stores a timestamp, `{ categoryId: score }`, and
-  a note. Categories can be skipped. Check-ins can be edited or deleted.
+- **Check-ins:** each check-in stores a timestamp, `{ categoryId: score }`, a
+  note, and optional `tagIds`. Categories can be skipped. Check-ins can be
+  edited or deleted (with Undo).
+- **Tags:** starter set (Slept badly, Caffeine, Exercise, Outside, Social, Work
+  stress), editable in Settings or added inline while checking in. Removing a
+  tag hides it but keeps it on past check-ins.
+- **Trends:** Day, Week, Month (calendar colored by one category's daily
+  average; tap a day to open it), Patterns, and Notes (searchable journal of
+  check-ins with notes or tags).
 - **Categories:** start with Mood, Energy, Focus, Motivation, Awake. Users can
   rename, reorder, add, and remove them. Removing hides a category but keeps its
   past ratings; it can be restored. Convention: **5 is always the best**, so one
@@ -51,7 +58,11 @@ menu → Install app). After the first visit it works offline.
   schedule applies from that day on (`repeatSince`), so history isn't re-judged.
   Older goals with only `intervalDays` are read through `scheduleOf()`.
 - **Patterns** (Trends tab): ratings by time of day, and average ratings on
-  days each goal was done vs. other days. Computed on-device.
+  days with each tag / each goal done vs. other days. Computed on-device.
+- **Undo:** deleting a check-in or goal, removing a category or tag, and
+  bulk-marking days all show an Undo toast (`src/lib/undo.js`).
+- **Welcome:** a 3-step intro on first run (what it is, data stays on the
+  phone, how to install). People with existing data skip it.
 - **Safety nudges:** the Check in tab suggests installing to the home screen
   (browsers may clear data for sites that aren't installed) and, once
   installed, a backup if the last one is over 30 days old.

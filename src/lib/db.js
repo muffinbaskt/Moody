@@ -31,6 +31,15 @@ db.version(2)
 // scheduleOf). `meta` holds small app settings like the last backup time.
 db.version(3).stores({ meta: 'key' })
 
+// v4: optional tags on check-ins. { id, name, order, archived }, and each
+// check-in may carry tagIds: [id]. Existing users get the starter tags too.
+export const DEFAULT_TAGS = ['Slept badly', 'Caffeine', 'Exercise', 'Outside', 'Social', 'Work stress']
+const starterTags = () => DEFAULT_TAGS.map((name, i) => ({ name, order: i, archived: false }))
+
+db.version(4)
+  .stores({ tags: '++id, order' })
+  .upgrade((tx) => tx.table('tags').bulkAdd(starterTags()))
+
 export async function getMeta(key) {
   return (await db.meta.get(key))?.value
 }
@@ -51,20 +60,48 @@ db.on('populate', (tx) => {
   tx.table('categories').bulkAdd(
     DEFAULT_CATEGORIES.map((c, i) => ({ ...c, order: i, archived: false })),
   )
+  tx.table('tags').bulkAdd(starterTags())
 })
+
+// Destructive writes return an `undo` function for the Undo toast.
 
 // ---- Check-ins -------------------------------------------------------------
 
-export function addCheckin({ ratings, note }) {
-  return db.checkins.add({ createdAt: Date.now(), ratings, note: note?.trim() || '' })
+export function addCheckin({ ratings, note, tagIds = [] }) {
+  return db.checkins.add({ createdAt: Date.now(), ratings, note: note?.trim() || '', tagIds })
 }
 
-export function updateCheckin(id, { ratings, note }) {
-  return db.checkins.update(id, { ratings, note: note?.trim() || '' })
+export function updateCheckin(id, { ratings, note, tagIds = [] }) {
+  return db.checkins.update(id, { ratings, note: note?.trim() || '', tagIds })
 }
 
-export function deleteCheckin(id) {
-  return db.checkins.delete(id)
+export async function deleteCheckin(id) {
+  const saved = await db.checkins.get(id)
+  await db.checkins.delete(id)
+  return () => db.checkins.put(saved)
+}
+
+// ---- Tags ------------------------------------------------------------------
+
+export async function addTag(name) {
+  const all = await db.tags.toArray()
+  const existing = all.find((t) => t.name.toLowerCase() === name.toLowerCase())
+  if (existing) {
+    if (existing.archived) await db.tags.update(existing.id, { archived: false })
+    return existing.id
+  }
+  const last = await db.tags.orderBy('order').last()
+  return db.tags.add({ name, order: (last?.order ?? -1) + 1, archived: false })
+}
+
+export function renameTag(id, name) {
+  return db.tags.update(id, { name })
+}
+
+/** Hides a tag from the picker; past check-ins keep it. */
+export async function archiveTag(id) {
+  await db.tags.update(id, { archived: true })
+  return () => db.tags.update(id, { archived: false })
 }
 
 // ---- Categories ------------------------------------------------------------
@@ -76,6 +113,12 @@ export async function addCategory({ name, low, high }) {
 
 export function updateCategory(id, changes) {
   return db.categories.update(id, changes)
+}
+
+/** Removes a category from check-ins; past ratings are kept. */
+export async function archiveCategory(id) {
+  await db.categories.update(id, { archived: true })
+  return () => db.categories.update(id, { archived: false })
 }
 
 /** Swap a category with its neighbor among the visible (non-archived) list. */
@@ -115,11 +158,18 @@ export function updateGoal(id, changes) {
   return db.goals.update(id, changes)
 }
 
-export function deleteGoal(id) {
-  return db.transaction('rw', db.goals, db.completions, async () => {
+export async function deleteGoal(id) {
+  const goal = await db.goals.get(id)
+  const marks = await db.completions.where('goalId').equals(id).toArray()
+  await db.transaction('rw', db.goals, db.completions, async () => {
     await db.completions.where('goalId').equals(id).delete()
     await db.goals.delete(id)
   })
+  return () =>
+    db.transaction('rw', db.goals, db.completions, async () => {
+      await db.goals.put(goal)
+      await db.completions.bulkPut(marks)
+    })
 }
 
 /** Set a goal's mark for a day: 'done', 'skipped', or null to clear it. */
@@ -131,8 +181,9 @@ export async function setCompletion(goalId, day, status) {
 }
 
 /** Mark several unmarked days at once (e.g. all unaccounted days as "not today"). */
-export function markDays(goalId, days, status) {
-  return db.completions.bulkAdd(days.map((day) => ({ goalId, day, status })))
+export async function markDays(goalId, days, status) {
+  const ids = await db.completions.bulkAdd(days.map((day) => ({ goalId, day, status })), { allKeys: true })
+  return () => db.completions.bulkDelete(ids)
 }
 
 /** Quick tap: done ↔ cleared (a skip becomes done). */
@@ -143,7 +194,8 @@ export async function toggleCompletion(goalId, day = dayKey()) {
 
 // ---- Backup ----------------------------------------------------------------
 
-const TABLES = ['categories', 'checkins', 'goals', 'completions']
+const TABLES = ['categories', 'checkins', 'goals', 'completions', 'tags']
+const OPTIONAL = new Set(['tags']) // backups made before tags existed
 const FORMAT = 'moody-backup'
 
 export async function exportData() {
@@ -158,6 +210,7 @@ export function validateBackup(backup) {
     throw new Error("This file isn't a Moody backup.")
   }
   for (const t of TABLES) {
+    if (OPTIONAL.has(t) && backup.data[t] === undefined) continue
     if (!Array.isArray(backup.data[t])) throw new Error(`This backup is damaged (missing ${t}).`)
   }
 }
@@ -170,7 +223,8 @@ export async function importData(backup) {
   await db.transaction('rw', TABLES.map((t) => db.table(t)), async () => {
     for (const t of TABLES) {
       await db.table(t).clear()
-      await db.table(t).bulkAdd(t === 'completions' ? completions : backup.data[t])
+      const rows = t === 'completions' ? completions : (backup.data[t] ?? (t === 'tags' ? starterTags() : []))
+      await db.table(t).bulkAdd(rows)
     }
   })
 }

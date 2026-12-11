@@ -4,10 +4,17 @@ import CheckInForm from './CheckInForm'
 import { Icon } from './Icon'
 import { deleteCheckin, updateCheckin } from '../lib/db'
 import { formatTime } from '../lib/dates'
+import { useTags } from '../lib/hooks'
+import { offerUndo } from '../lib/undo'
 import { fillFor } from '../lib/score'
 
-export default function CheckinCard({ checkin, categories, allCategories }) {
+export default function CheckinCard({ checkin, categories, allCategories, showDate = false }) {
   const [editing, setEditing] = useState(false)
+  const tags = useTags({ includeArchived: true })
+  const tagNames = (checkin.tagIds ?? []).map((id) => tags?.find((t) => t.id === id)?.name).filter(Boolean)
+  const when = showDate
+    ? `${new Date(checkin.createdAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · ${formatTime(checkin.createdAt)}`
+    : formatTime(checkin.createdAt)
 
   // Show ratings for every category this check-in has, including archived ones.
   const rated = allCategories.filter((c) => checkin.ratings[c.id])
@@ -15,15 +22,13 @@ export default function CheckinCard({ checkin, categories, allCategories }) {
   const editable = allCategories.filter((c) => !c.archived || checkin.ratings[c.id])
 
   async function remove() {
-    if (confirm(`Delete the ${formatTime(checkin.createdAt)} check-in? This can't be undone.`)) {
-      await deleteCheckin(checkin.id)
-    }
+    offerUndo('Check-in deleted', await deleteCheckin(checkin.id))
   }
 
   return (
     <article className="rounded-2xl bg-surface p-4">
       <div className="mb-3 flex items-center justify-between">
-        <time className="font-semibold tabular">{formatTime(checkin.createdAt)}</time>
+        <time className="font-semibold tabular">{when}</time>
         <div className="-mr-2 flex">
           <button type="button" onClick={() => setEditing(true)} aria-label="Edit check-in" className="rounded-full p-2 text-ink-2 active:bg-surface-2">
             <Icon name="edit" className="h-4.5 w-4.5" />
@@ -43,6 +48,14 @@ export default function CheckinCard({ checkin, categories, allCategories }) {
           </li>
         ))}
       </ul>
+
+      {tagNames.length > 0 && (
+        <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Tags">
+          {tagNames.map((n) => (
+            <li key={n} className="rounded-full bg-surface-2 px-2.5 py-1 text-xs text-ink-2">{n}</li>
+          ))}
+        </ul>
+      )}
 
       {checkin.note && <p className="mt-3 whitespace-pre-wrap border-t border-line pt-3 text-sm">{checkin.note}</p>}
 

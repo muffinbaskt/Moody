@@ -2,9 +2,10 @@ import { useRef, useState } from 'react'
 import Sheet from '../components/Sheet'
 import { Icon } from '../components/Icon'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { addCategory, eraseAll, getMeta, importData, moveCategory, updateCategory, validateBackup } from '../lib/db'
+import { addCategory, addTag, archiveCategory, archiveTag, eraseAll, renameTag, getMeta, importData, moveCategory, updateCategory, validateBackup } from '../lib/db'
 import { saveBackup } from '../lib/backup'
-import { useCategories } from '../lib/hooks'
+import { useCategories, useTags } from '../lib/hooks'
+import { offerUndo } from '../lib/undo'
 import { timeAgo } from '../lib/dates'
 
 export default function SettingsView() {
@@ -12,6 +13,7 @@ export default function SettingsView() {
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-bold">Settings</h1>
       <CategoriesSection />
+      <TagsSection />
       <DataSection />
       <AboutSection />
     </div>
@@ -39,9 +41,7 @@ function CategoriesSection() {
   const hidden = all.filter((c) => c.archived)
 
   async function hide(c) {
-    if (confirm(`Remove “${c.name}” from check-ins? Past ratings are kept, and you can restore it later.`)) {
-      await updateCategory(c.id, { archived: true })
-    }
+    offerUndo(`“${c.name}” removed`, await archiveCategory(c.id))
   }
 
   return (
@@ -136,6 +136,83 @@ function CategoryEditor({ category, onClose }) {
         {category && <p className="text-xs text-ink-2">Renaming keeps all past ratings attached.</p>}
         <button type="submit" disabled={!valid} className="h-12 rounded-2xl bg-accent-strong font-semibold text-white disabled:opacity-40">
           {category ? 'Save changes' : 'Add category'}
+        </button>
+      </form>
+    </Sheet>
+  )
+}
+
+// ---- Tags ------------------------------------------------------------------
+
+function TagsSection() {
+  const all = useTags({ includeArchived: true })
+  const [editing, setEditing] = useState(null) // null | 'new' | tag
+  if (!all) return null
+  const active = all.filter((t) => !t.archived)
+  const hidden = all.filter((t) => t.archived)
+
+  return (
+    <Section title="Tags" description="Optional labels for check-ins. Trends → Patterns shows how you feel on days with each tag.">
+      <div className="flex flex-wrap gap-2 rounded-2xl bg-surface p-3">
+        {active.map((t) => (
+          <span key={t.id} className="flex items-center rounded-full bg-surface-2 text-sm">
+            <button type="button" onClick={() => setEditing(t)} className="py-2 pl-3.5 pr-1">{t.name}</button>
+            <button
+              type="button"
+              aria-label={`Remove ${t.name}`}
+              onClick={async () => offerUndo(`“${t.name}” removed`, await archiveTag(t.id))}
+              className="rounded-full p-2 text-ink-2"
+            >
+              <Icon name="close" className="h-3.5 w-3.5" />
+            </button>
+          </span>
+        ))}
+        <button type="button" onClick={() => setEditing('new')} className="flex items-center gap-1 rounded-full px-3.5 py-2 text-sm font-medium text-accent">
+          <Icon name="plus" className="h-4 w-4" /> Add tag
+        </button>
+      </div>
+      {hidden.length > 0 && (
+        <p className="mt-2 px-1 text-xs text-ink-2">
+          Removed (history kept):{' '}
+          {hidden.map((t, i) => (
+            <span key={t.id}>
+              {i > 0 && ', '}
+              <button type="button" onClick={() => addTag(t.name)} className="text-accent underline">{t.name}</button>
+            </span>
+          ))}
+          {' '}· tap to restore
+        </p>
+      )}
+      {editing && <TagEditor tag={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+    </Section>
+  )
+}
+
+function TagEditor({ tag, onClose }) {
+  const [name, setName] = useState(tag?.name ?? '')
+  async function save(e) {
+    e.preventDefault()
+    const n = name.trim()
+    if (!n) return
+    if (tag) await renameTag(tag.id, n)
+    else await addTag(n)
+    onClose()
+  }
+  return (
+    <Sheet title={tag ? 'Rename tag' : 'New tag'} onClose={onClose}>
+      <form onSubmit={save} className="flex flex-col gap-4">
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={24}
+          placeholder="e.g. Meditated"
+          aria-label="Tag name"
+          className="w-full rounded-xl bg-surface-2 p-3 text-base focus:outline-2 focus:outline-accent"
+        />
+        {tag && <p className="text-xs text-ink-2">Past check-ins with this tag update too.</p>}
+        <button type="submit" disabled={!name.trim()} className="h-12 rounded-2xl bg-accent-strong font-semibold text-white disabled:opacity-40">
+          {tag ? 'Save' : 'Add tag'}
         </button>
       </form>
     </Sheet>
