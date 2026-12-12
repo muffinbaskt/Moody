@@ -133,6 +133,11 @@ function TimeOfDay({ checkins, categories }) {
 // ---- Goals & tags vs ratings -------------------------------------------------
 
 function GoalsVsRatings({ checkins, categories, goals, fromDay }) {
+  // Compare from when each goal was created (schedule changes don't matter here).
+  const results = goals.map(({ goal, done }) => {
+    const created = dayKey(goal.createdAt)
+    return { goal, result: compare(checkins, categories, done, created > fromDay ? created : fromDay) }
+  })
   if (goals.length === 0) {
     return (
       <Card title="Goals and how you feel">
@@ -142,23 +147,11 @@ function GoalsVsRatings({ checkins, categories, goals, fromDay }) {
   }
   return (
     <Card title="Goals and how you feel" subtitle="Average rating on days you did each goal vs. other days">
-      <Legend inLabel="Days done" />
+      {results.some((x) => x.result.enough) && <Legend inLabel="Days done" />}
       <div className="flex flex-col divide-y divide-line">
-        {goals.map(({ goal, done }) => {
-          // Compare from when the goal was created (schedule changes don't matter here).
-          const created = dayKey(goal.createdAt)
-          return (
-            <Comparison
-              key={goal.id}
-              name={goal.name}
-              days={done}
-              inWord="done"
-              checkins={checkins}
-              categories={categories}
-              from={created > fromDay ? created : fromDay}
-            />
-          )
-        })}
+        {results.map(({ goal, result }) => (
+          <Comparison key={goal.id} name={goal.name} result={result} inWord="done" needIn="doing it" needOther="not doing it" />
+        ))}
       </div>
     </Card>
   )
@@ -167,6 +160,7 @@ function GoalsVsRatings({ checkins, categories, goals, fromDay }) {
 function TagsVsRatings({ checkins, categories, tags }) {
   const byTag = tagDays(checkins)
   const used = tags.filter((t) => byTag.has(t.id)).sort((a, b) => byTag.get(b.id).size - byTag.get(a.id).size)
+  const results = used.map((tag) => ({ tag, result: compare(checkins, categories, byTag.get(tag.id), '') }))
   if (used.length === 0) {
     return (
       <Card title="Tags and how you feel">
@@ -176,15 +170,25 @@ function TagsVsRatings({ checkins, categories, tags }) {
   }
   return (
     <Card title="Tags and how you feel" subtitle="Average rating on days with each tag vs. days without">
-      <Legend inLabel="With tag" />
+      {results.some((x) => x.result.enough) && <Legend inLabel="With tag" />}
       <div className="flex flex-col divide-y divide-line">
-        {used.map((t) => (
-          <Comparison key={t.id} name={t.name} days={byTag.get(t.id)} inWord="with" checkins={checkins} categories={categories} from="" />
+        {results.map(({ tag, result }) => (
+          <Comparison key={tag.id} name={tag.name} result={result} inWord="with" needIn="with it" needOther="without it" />
         ))}
       </div>
     </Card>
   )
 }
+
+/** Per-category comparisons plus how many days are on each side. */
+function compare(checkins, categories, days, from) {
+  const rows = categories.map((c) => ({ c, r: compareDays(checkins, days, c.id, from) }))
+  const nIn = Math.max(0, ...rows.map(({ r }) => r.done?.n ?? 0))
+  const nOther = Math.max(0, ...rows.map(({ r }) => r.other?.n ?? 0))
+  return { rows, nIn, nOther, enough: nIn >= MIN_DAYS && nOther >= MIN_DAYS }
+}
+
+const days = (n) => (n === 1 ? '1 more day' : `${n} more days`)
 
 function Legend({ inLabel }) {
   return (
@@ -195,11 +199,12 @@ function Legend({ inLabel }) {
   )
 }
 
-function Comparison({ name, days, inWord, checkins, categories, from }) {
-  const rows = categories.map((c) => ({ c, r: compareDays(checkins, days, c.id, from) }))
-  const nIn = Math.max(0, ...rows.map(({ r }) => r.done?.n ?? 0))
-  const nOther = Math.max(0, ...rows.map(({ r }) => r.other?.n ?? 0))
-  const enough = nIn >= MIN_DAYS && nOther >= MIN_DAYS
+function Comparison({ name, result, inWord, needIn, needOther }) {
+  const { rows, nIn, nOther, enough } = result
+  const missing = [
+    nIn < MIN_DAYS && days(MIN_DAYS - nIn) + ' ' + needIn,
+    nOther < MIN_DAYS && days(MIN_DAYS - nOther) + ' ' + needOther,
+  ].filter(Boolean)
 
   return (
     <div className="py-3 first:pt-0 last:pb-0">
@@ -208,7 +213,7 @@ function Comparison({ name, days, inWord, checkins, categories, from }) {
         <span className="shrink-0 text-[11px] text-ink-2">{nIn} {inWord} · {nOther} other</span>
       </div>
       {!enough ? (
-        <p className="text-xs text-ink-2">Needs at least {MIN_DAYS} days of each with check-ins.</p>
+        <p className="text-xs text-ink-2">Needs {missing.join(' and ')} (with a check-in) to compare.</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {rows.map(({ c, r }) =>
